@@ -209,6 +209,7 @@
     <button class="pill on" id="go">Make our room</button>
   </div>
 </div></div>
+<div id="homeAsk" style="display:none;position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:9;box-sizing:border-box;width:max-content;max-width:min(560px,calc(100vw - 24px));gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;padding:14px 20px;border-radius:28px;background:#140c18ee;box-shadow:0 0 50px #ff8a3d33;font-size:14px;line-height:1.45"></div>
 <div id="toast"></div>
 <div id="creator"><div id="crCard"><div id="pvModal" class="pvbox big"></div><div id="crOpts"></div><div class="row" style="justify-content:center;width:100%"><button class="pill" id="crCancel">Cancel</button><button class="pill on" id="crSave">Save ♥</button></div></div></div>
 <div id="flash"></div>
@@ -1782,7 +1783,7 @@ function applyMood() { const st = decoOf(place.id); moodLight.intensity = st.moo
 // edits go out as small ops, not whole snapshots, so two people decorating at once don't wipe each other's changes
 const BLOCK_OPS = ['bAdd', 'bDel', 'clearB'];
 function decoChanged(op, id = place.id) { const st = decoOf(id); st.ts = Date.now(); if (conn && conn.open) st.sy = st.ts; saveDeco(); send({ t: 'decoOp', id, op, ts: st.ts }); rebuildDeco(id, BLOCK_OPS.includes(op.op)); applyMood(); } // ts: when this place was last edited · sy: the ts the two of us last agreed on (ts !== sy: edited alone since)
-function decoSynced() { const n = Date.now(); for (const id in decoState) { const st = decoState[id]; if (st && typeof st === 'object') { st.ts ||= n; st.sy = st.ts; } } }
+function decoSynced() { const n = Date.now(); for (const id in decoState) { const st = decoState[id]; if (st && typeof st === 'object') { if (!st.ts && !decoFull(st)) continue; st.ts ||= n; st.sy = st.ts; } } }
 function decoMerge(all) { // host, at hello: the guest's own saved rooms come first, so joining never wipes what they made alone. A place only they edited since we last agreed is theirs, one only I edited stays mine, one we both edited (or an old save with no stamps) is the two put together
   if (!all || typeof all !== 'object') return false;
   const cell = b => b.slice(0, 3).join(), now = Date.now(); let ch = false;
@@ -2103,7 +2104,7 @@ $('photoClose').onclick = () => { $('photo').style.display = 'none'; snapBack();
 let picsState = { places: {}, gone: [] }; try { picsState = { places: {}, gone: [], ...JSON.parse(localStorage.getItem('ols-pics') || '{}') }; } catch {}
 let hanging = null, lastSnap = null, viewPic = null, lastAr, hangAr; // lastAr: height / width of lastSnap when it is not a polaroid (a photo strip is 3) · hangAr: the same for the one being hung
 const picTex = {};
-function savePics() { try { localStorage.setItem('ols-pics', JSON.stringify(picsState)); } catch { toast('Too many photos to save on this computer'); } }
+function savePics() { try { localStorage.setItem('ols-pics', JSON.stringify(picsState)); } catch { if (home) { try { localStorage.setItem('ols-pics', JSON.stringify({ gone: picsState.gone, places: Object.fromEntries(Object.entries(picsState.places).map(([k, L]) => [k, L.filter(q => !homePics.has(q.id))])) })); return; } catch {} } /* full: keep only what is not online yet, the rest comes back from our home */ toast('Too many photos to save on this computer'); } }
 function rebuildPics(id) {
   const pl = built[id]; if (!pl) return;
   disposeTree(pl.picsG); // the old planes and their materials go back (the photo textures stay: they live in picTex and are not marked own)
@@ -3177,7 +3178,7 @@ function onFun(m) {
     case 'pic': if (!(picsState.places[m.id] ||= []).some(x => x.id === m.q.id)) { picsState.places[m.id].push(m.q); picsChanged(m.id); toast(`📌 ${them ? them.name : 'They'} stuck a photo up`); } return true;
     case 'picDel': dropPic(m.id, m.pid); return true;
     case 'decoAll': decoState = m.all && typeof m.all === 'object' ? m.all : {}; decoSynced(); saveDeco(); for (const id in built) rebuildDeco(id); applyMood(); if (decorating) renderDecoPanel(); return true;
-    case 'decoOp': if (!m.id || !m.op) return true; applyDecoOp(m.id, m.op); if (m.ts > 0) { const st = decoOf(m.id); st.ts = st.sy = +m.ts; } saveDeco(); rebuildDeco(m.id, BLOCK_OPS.includes(m.op.op)); applyMood(); if (decorating && m.id === place.id) renderDecoPanel(); return true;
+    case 'decoOp': if (!m.id || !m.op) return true; applyDecoOp(m.id, m.op); if (m.ts > 0) { const st = decoOf(m.id); st.ts = st.sy = Math.max(+m.ts, st.ts || 0); } saveDeco(); rebuildDeco(m.id, BLOCK_OPS.includes(m.op.op)); applyMood(); if (decorating && m.id === place.id) renderDecoPanel(); return true;
     case 'deco': decoState[m.id] = m.d; saveDeco(); rebuildDeco(m.id); applyMood(); if (decorating && m.id === place.id) renderDecoPanel(); return true;
     case 'pop': spawnPop(new THREE.Vector3(...m.p), new THREE.Vector3(...m.v), 'theirs'); return true;
     case 'booped': boops++; if (them) { floatText(them, boops > 1 ? `boop! ×${boops}` : 'boop!', '#ff7a59'); them.squish = 1; } return true;
@@ -3302,7 +3303,7 @@ async function iceServers() {
   return ICE;
 }
 async function connect() {
-  const ice = await iceServers();
+  const [ice] = await Promise.all([iceServers(), homeWait()]); // our home first, so what the two of you compare is up to date
   const id = isHost ? (reclaim ? ROOM : 'ols-' + Math.random().toString(36).slice(2, 8)) : undefined;
   const p = peer = new Peer(id, ice ? { debug: 1, config: { iceServers: ice, iceTransportPolicy: params.has('relay') ? 'relay' : 'all' } } : { debug: 1 });
   p.on('open', pid => {
@@ -3570,11 +3571,13 @@ function openLove() {
   panel.innerHTML = `<h3>💗 Love level ${l} · ${LV[l - 1][1]}</h3><div class="lvbar"><i style="width:${pc}%"></i></div>
     <div class="row hintrow" style="margin-top:0">${love.xp} love${LV[l] ? ` · ${hi - love.xp} to “${LV[l][1]}”` : ' · maxed out ♾'} · 📅 ${love.days.length} day${love.days.length === 1 ? '' : 's'} together · 🍿 ${love.watchMin || 0} min watched</div>
     <div class="row" style="margin-top:8px"><button class="pill" data-tp="${tapeOn ? 0 : 1}">${tapeOn ? '⏹ Stop the tape' : '▶ Play our tape'}</button><span class="hintrow">📼 your photos and little firsts, on the big screen</span></div>
+    ${homeHtml()}
     <h3 style="margin-top:12px">🏆 ${Object.keys(love.ach).length}/${Object.keys(ACH).length}</h3><div class="ach">${Object.entries(ACH).map(([k, n]) => `<span class="${love.ach[k] ? 'got' : ''}">${n}</span>`).join('')}</div>
     <div class="row hintrow">Love grows from hanging out, watching together, holding hands, hugs, kisses, slow dances, letters and games</div>
     ${wishes.length ? `<h3 style="margin-top:12px">🌠 Your wishes (only you see these)</h3><div class="hintrow" style="opacity:.8">${wishes.slice(-5).reverse().map(w => `“${w.text.replace(/[<>&]/g, '')}”`).join(' · ')}</div>` : ''}
     <h3 style="margin-top:12px">🏮 ${lanterns.length} lantern${lanterns.length === 1 ? '' : 's'} in the sky</h3><div class="hintrow" style="opacity:.8;line-height:1.5">${lanterns.length ? lanterns.slice(-5).reverse().map(l => `${esc(lanDate(l.at))} · ${esc(lanPlaceName(l.pl))} · “${esc(l.text)}”`).join('<br>') + '<br>🔭 read them all through the telescope at Stars' : 'Outdoors, open 💞 Us → Light a lantern, then both hold E. Each one stays in that sky.'}</div>`;
   panel.style.display = 'block';
+  homeWire();
   panel.querySelector('[data-tp]').onclick = e => { const play = e.currentTarget.dataset.tp === '1'; closePanel(); if (play) tapePlay(); else tapeHalt(); }; // the panel closes so you can see the screen
 }
 $('loveb').onclick = openLove;
@@ -3841,7 +3844,7 @@ function dimLights() {
   hemi.intensity *= .1 + .9 * m; key.intensity = keyBase * m; fill.intensity = 1.5 * (.2 + .8 * m);
   for (const l of placeSuns) l.intensity *= m; for (const l of placeLights) l.intensity *= m;
 }
-function setLights(v, tell = true, id = place.id) { lightsOf[id] = v; try { localStorage.setItem('ols-lights', JSON.stringify(lightsOf)); } catch {} if (id === place.id) applyGlow(); if (tell) send({ t: 'lights', id, v }); $('lightb').classList.toggle('on', lightV() < .995); }
+function setLights(v, tell = true, id = place.id) { lightsOf[id] = v; try { const a = JSON.parse(localStorage.getItem('ols-lights-at') || '{}'); a[id] = Date.now(); localStorage.setItem('ols-lights-at', JSON.stringify(a)); } catch {} try { localStorage.setItem('ols-lights', JSON.stringify(lightsOf)); } catch {} if (id === place.id) applyGlow(); if (tell) send({ t: 'lights', id, v }); $('lightb').classList.toggle('on', lightV() < .995); }
 function openLights() {
   if (panel.dataset.k === 'lights') return closePanel();
   claimPanel();
@@ -5145,7 +5148,8 @@ function onStunt(m) { // safe with nobody here and with nothing going on: whatev
 function tick13(dt, t) { if (strip) tickStrip(); else if (stripPending && !game && me.car < 0 && $('photo').style.display !== 'flex') { const v = stripPending; stripPending = null; showStrip(v); } tickLan(dt, t); tickTape(); tickWeather(dt, t); tickStunt(); } // per-frame hook for the newest features (the rally balloon ticks inside tickGame, next to the other little games)
 function onFun13(m) {
   switch (m.t) {
-    case 'hello': send({ t: 'lanAll', all: lanterns }); send({ t: 'memAll', all: mem }); // both sides send theirs: the two skies (and the two memory logs) become the union
+    case 'home': case 'homeKey': return onHome(m);
+    case 'hello': homeHello(); send({ t: 'lanAll', all: lanterns }); send({ t: 'memAll', all: mem }); // both sides send theirs: the two skies (and the two memory logs) become the union
       send({ t: 'tape', dd: doodling ? 1 : 0 });
       if (isHost) setTimeout(tapeTell, 800); // after the photos, lanterns and memories have crossed, so their deck is built from the same things as mine
       if (isHost) send(weather ? { t: 'wx', k: weather.k, dur: weather.dur, seed: weather.seed, el: +(wxNow() - weather.t0).toFixed(2), after: +wxAfter.toFixed(2) } : { t: 'wx', k: null, after: +wxAfter.toFixed(2) }); // a shower already under way: they join it where it is (and a rain I no longer have stops for them)
@@ -5193,6 +5197,205 @@ function renderQuick() {
 }
 for (let i = 0; i < 26; i++) { const sp = document.createElement('i'); sp.className = 'spark'; const z = 2 + Math.random() * 4; Object.assign(sp.style, { left: Math.random() * 100 + '%', top: 40 + Math.random() * 60 + '%', width: z + 'px', height: z + 'px', animationDuration: 4 + Math.random() * 6 + 's', animationDelay: -Math.random() * 8 + 's', background: ['#ffcf6b', '#ff9ab8', '#cdb8ff'][i % 3] }); $('start').appendChild(sp); }
 
+// ---------- our home: everything you two build, saved online (a small Cloudflare Worker, ols-home) ----------
+// The key is the only way in. Each device keeps its own copy too, so the game still works with no internet; the two are merged whenever they meet.
+//HOME-PURE
+const hObj = v => v && typeof v === 'object' && !Array.isArray(v) ? v : {}, hArr = v => Array.isArray(v) ? v : [];
+function hCanon(v) { if (Array.isArray(v)) return v.map(hCanon); if (v && typeof v === 'object') { const o = {}; for (const k of Object.keys(v).sort()) if (v[k] !== undefined) o[k] = hCanon(v[k]); return o; } return v; }
+const hSame = (a, b) => JSON.stringify(hCanon(a)) === JSON.stringify(hCanon(b));
+const hUnion = (a, b) => [...new Set([...hArr(a), ...hArr(b)])].sort();
+const hBy = (a, b, key, cap) => { const seen = new Set(), out = []; for (const x of [...hArr(a), ...hArr(b)]) { const k = x && key(x); if (k && !seen.has(k)) { seen.add(k); out.push(x); } } out.sort((p, q) => (p.at || 0) - (q.at || 0) || (key(p) < key(q) ? -1 : 1)); return out.slice(-cap); };
+const decoFull = d => !!(d && (hArr(d.items).length || hArr(d.blocks).length || d.wall || d.mood));
+function homeLove(a, b) { // the better of the two on every line, the same answer whichever side asks
+  a = hObj(a); b = hObj(b); const out = {}, ach = { ...hObj(a.ach) };
+  for (const [k, t] of Object.entries(hObj(b.ach))) ach[k] = Math.min(ach[k] || Infinity, +t || Infinity);
+  for (const k of ['xp', 'matches', 'watchMin', 'rally', 'lastLv']) out[k] = Math.max(+a[k] || 0, +b[k] || 0);
+  out.ach = ach; out.days = hUnion(a.days, b.days); out.places = hUnion(a.places, b.places);
+  const t = [a.lastTape || '', b.lastTape || ''].sort()[1]; if (t) out.lastTape = t;
+  return out;
+}
+function homeMerge(r, l, keepDeco) { // r: the home online, l: this device. Rooms: the latest edit of each place wins. Everything else adds up. keepDeco: leave the online rooms alone
+  r = hObj(r); l = hObj(l); const out = { f: 1, deco: { ...hObj(r.deco) }, lights: { ...hObj(r.lights) }, who: { ...hObj(r.who) } };
+  if (!keepDeco) {
+    for (const [id, d] of Object.entries(hObj(l.deco))) { const o = out.deco[id], a = o ? +o.ts || (decoFull(o) ? 1 : 0) : -1, b = +d.ts || (decoFull(d) ? 1 : 0); if (b > a) out.deco[id] = d; }
+    for (const [id, v] of Object.entries(hObj(l.lights))) { const o = out.lights[id]; if (!o || v[1] > o[1]) out.lights[id] = v; }
+  }
+  const rp = hObj(r.pics), lp = hObj(l.pics), gone = hUnion(rp.gone, lp.gone), dead = new Set(gone), places = {};
+  for (const id of new Set([...Object.keys(hObj(rp.places)), ...Object.keys(hObj(lp.places))])) places[id] = hBy(hObj(rp.places)[id], hObj(lp.places)[id], q => q.id, 400).filter(q => !dead.has(q.id));
+  out.pics = { places, gone };
+  out.love = homeLove(r.love, l.love);
+  out.lan = hBy(r.lan, l.lan, x => x.id, 400);
+  const days = new Set(), ids = new Set(); out.mem = [];
+  for (const m of [...hArr(r.mem), ...hArr(l.mem)]) { const k = m.d + '|' + m.x; if (days.has(k) || ids.has(m.id)) continue; days.add(k); ids.add(m.id); out.mem.push(m); }
+  out.mem.sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : a.id < b.id ? -1 : 1)); out.mem = out.mem.slice(-80);
+  for (const [pid, w] of Object.entries(hObj(l.who))) { // each of you: the newest look, all of the hats, wishes and letters
+    const o = out.who[pid]; if (!o) { out.who[pid] = w; continue; }
+    out.who[pid] = { ...((+w.at || 0) > (+o.at || 0) ? w : o), found: hUnion(o.found, w.found), wishes: hBy(o.wishes, w.wishes, x => x.at + '|' + x.text, 50), notes: hBy(o.notes, w.notes, x => x.at + '|' + x.text, 40) };
+  }
+  return out;
+}
+//HOME-PURE-END
+const HOME_API = location.hostname === 'localhost' && params.get('homeapi') || 'https://ols-home.alexacostalit.workers.dev';
+const HKEY = /^[a-f0-9]{48}$/, HPID = /^[a-z0-9]{4,12}$/;
+const hGet = k => { try { return localStorage.getItem(k); } catch { return null; } }, hSet = (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} };
+let home = null; try { const h = JSON.parse(hGet('ols-home') || 'null'); if (h && HKEY.test(h.key) && HPID.test(h.pid)) home = h; } catch {}
+let homeV = -1, homeDoc = null, homePics = new Set(), homeBusy = null, homeAgain = false, homeLast = '', homeAt = 0, homeErr = '', homeTag = '', theirTag = null, homeAsked = false, homeFrom = null;
+const newPid = () => Math.random().toString(36).slice(2, 10).padEnd(8, '0');
+{ // a home link (…#home=key.person): this device moves in
+  const m = /^#home=([a-f0-9]{48})\.([a-z0-9]{4,12})$/.exec(location.hash);
+  if (m) {
+    history.replaceState(null, '', location.pathname + location.search);
+    if (!home || home.key === m[1] || confirm('This device already has a home. Move to the one in this link? What is saved here comes along.')) { home = { key: m[1], pid: m[2] }; hSet('ols-home', JSON.stringify(home)); hSet('ols-visit', null); if (!INVITED) $('sub').textContent = 'Welcome home ♥'; }
+  }
+}
+addEventListener('hashchange', () => { if (location.hash.startsWith('#home=')) location.reload(); });
+async function homeTagOf(key) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)); return [...new Uint8Array(b)].slice(0, 6).map(x => x.toString(16).padStart(2, '0')).join(''); }
+async function homeCall(method, path, body, key = home && home.key) {
+  const c = new AbortController(), h = setTimeout(() => c.abort(), 15000);
+  try { const r = await fetch(HOME_API + path, { method, body, signal: c.signal, headers: key ? { Authorization: 'Bearer ' + key } : {} }); return { s: r.status, b: await r.json().catch(() => ({})) }; } finally { clearTimeout(h); }
+}
+const homeTogether = () => !!(conn && conn.open && theirTag && theirTag === homeTag);
+const homeVisit = () => hGet('ols-visit') === '1'; // a guest in somebody else's rooms: nothing from there goes into our own home
+function meSnap() { return { n: started ? me.name : $('name').value.trim(), look: myLook, hat: me.hat || '', pet: me.pet || '', petName: me.petName || '' }; }
+function homeLocal() {
+  const deco = {}, lights = {}, places = {}, at = (() => { try { return JSON.parse(hGet('ols-lights-at') || '{}'); } catch { return {}; } })();
+  for (const P of PLACES) {
+    const d = decoState[P.id]; if (d && typeof d === 'object') { const { sy, ...rest } = d; deco[P.id] = rest; }
+    if (Number.isFinite(lightsOf[P.id])) lights[P.id] = [lightsOf[P.id], +at[P.id] || 1];
+    const L = picsState.places[P.id]; if (L && L.length) places[P.id] = L.map(({ img, ...q }) => q);
+  }
+  const snap = meSnap(), old = homeDoc && homeDoc.who && homeDoc.who[home.pid], was = old && { n: old.n, look: old.look, hat: old.hat, pet: old.pet, petName: old.petName };
+  const w = { ...snap, at: old && hSame(was, snap) ? old.at : Date.now(), found: [...found].sort(), wishes: wishes.slice(-50), notes: notes.slice(-40) };
+  return { deco, lights, pics: { places, gone: picsState.gone }, love, lan: lanterns, mem, who: { [home.pid]: w } };
+}
+function homeWho(w) { // who you are, on a device that has not seen you yet (or saw an older you)
+  if (!w) return;
+  for (const x of hArr(w.found)) found.add(x); saveFound();
+  wishes = hBy(wishes, w.wishes, x => x.at + '|' + x.text, 50); hSet('ols-wishes', JSON.stringify(wishes));
+  notes = hBy(notes, w.notes, x => x.at + '|' + x.text, 40); hSet('ols-notes', JSON.stringify(notes));
+  if (started) return;
+  const look = w.look && typeof w.look === 'object' ? w.look : null;
+  if (look) { myLook = { ...myLook, ...look }; hSet('ols-char', JSON.stringify(myLook)); try { pvSet(myLook); renderQuick(); } catch {} }
+  if (w.n && document.activeElement !== $('name')) { $('name').value = String(w.n).slice(0, 14); hSet('ols-name', $('name').value); }
+  me.hat = String(w.hat || ''); me.pet = String(w.pet || ''); me.petName = String(w.petName || ''); hSet('ols-hat', me.hat); hSet('ols-pet', me.pet); hSet('ols-petname', me.petName);
+}
+function homeApply(doc, force) { // force: coming back from a visit, the home online is the truth
+  let redo = [];
+  if (!homeTogether() || isHost) for (const [id, d] of Object.entries(hObj(doc.deco))) { // together, the host's rooms are the live ones and reach the guest directly
+    if (!PLACES.some(P => P.id === id) || !d || typeof d !== 'object') continue;
+    const cur = decoState[id]; if (cur) { const { sy, ...rest } = cur; if (hSame(rest, d)) continue; if (!force && (+cur.ts || 0) > (+d.ts || 0)) continue; }
+    decoState[id] = { wall: '', mood: '', ...JSON.parse(JSON.stringify(d)), items: hArr(d.items).slice(0, 2000), sy: d.ts }; redo.push(id);
+  }
+  if (force) for (const P of PLACES) if (!hObj(doc.deco)[P.id] && decoState[P.id]) { delete decoState[P.id]; redo.push(P.id); }
+  if (redo.length) { saveDeco(); if (started) { for (const id of redo) if (built[id]) rebuildDeco(id); applyMood(); if (decorating) renderDecoPanel(); if (isHost && conn && conn.open) { decoSynced(); send({ t: 'decoAll', all: decoState }); } } }
+  const at = {}; if (force) lightsOf = {};
+  for (const [id, v] of Object.entries(hObj(doc.lights))) if (Array.isArray(v) && Number.isFinite(v[0])) { if (!homeTogether()) lightsOf[id] = v[0]; at[id] = v[1]; }
+  hSet('ols-lights', JSON.stringify(lightsOf)); hSet('ols-lights-at', JSON.stringify(at)); if (started) applyGlow();
+  if (force) { const keep = new Set(Object.values(hObj(hObj(doc.pics).places)).flat().map(q => q.id)); for (const id in picsState.places) picsState.places[id] = picsState.places[id].filter(q => keep.has(q.id)); picsState.gone = hArr(hObj(doc.pics).gone).slice(); savePics(); if (started) for (const id in built) rebuildPics(id); }
+  if (hArr(hObj(doc.pics).gone).some(g => !picsState.gone.includes(g))) mergePics({ gone: doc.pics.gone });
+  Object.assign(love, homeLove(love, doc.love)); saveLove(); lovePill();
+  let n = 0; const have = new Set(lanterns.map(l => l.id)); for (const o of hArr(doc.lan)) { const r = lanClean(o); if (r && !have.has(r.id)) { have.add(r.id); lanterns.push(r); n++; } }
+  if (n) { lanSort(); saveLan(); for (const id in built) rebuildLanSky(id); }
+  n = 0; for (const e of hArr(doc.mem)) if (memAdd(e, true)) n++; if (n) saveMem();
+  homeWho(hObj(doc.who)[home.pid]);
+}
+async function homePhotos(doc, key) { // photos travel one by one, next to the rest: up if the home lacks them, down if this device does
+  for (const id in picsState.places) for (const q of picsState.places[id].slice()) if (q.img && !homePics.has(q.id)) { const r = await homeCall('PUT', '/pic/' + q.id, q.img, key); if (r.s === 200) homePics.add(q.id); }
+  for (const [id, L] of Object.entries(hObj(hObj(doc.pics).places))) for (const q of hArr(L)) {
+    const has = () => (picsState.places[id] || []).some(x => x.id === q.id) || picsState.gone.includes(q.id);
+    if (!homePics.has(q.id) || has()) continue;
+    const r = await homeCall('GET', '/pic/' + q.id, undefined, key);
+    if (r.s !== 200 || !/^data:image\/(jpeg|png|webp);base64,/.test(r.b.img || '') || has() || !home || home.key !== key) continue;
+    (picsState.places[id] ||= []).push({ ...q, img: r.b.img }); savePics(); if (started) rebuildPics(id);
+  }
+}
+function homeSync() { if (!home) return Promise.resolve(); if (homeBusy) { homeAgain = true; return homeBusy; } return homeBusy = homeRun().catch(() => { homeErr = 'offline'; }).finally(() => { homeBusy = null; homePaint(); if (homeAgain) { homeAgain = false; homeSync(); } }); }
+async function homeRun() {
+  const key = home.key; homeTag ||= await homeTagOf(key);
+  if (conn && homeVisit()) return;
+  let r = await homeCall('GET', '/home');
+  for (let i = 0; i < 5; i++) {
+    if (!home || home.key !== key) return;
+    if (r.s !== 200 && r.s !== 409) { homeErr = r.s === 404 ? 'gone' : 'offline'; return; }
+    homeV = r.b.v; homeDoc = r.b.doc; homePics = new Set(hArr(r.b.pics));
+    if (homeVisit()) { if (conn) return; homeApply(homeDoc, true); hSet('ols-visit', null); }
+    else if (homeV > 0) { // a newer you from another device goes in first, or this one's old look would count as a change
+      const w = hObj(homeDoc.who)[home.pid]; if (w && !started && (+w.at || 0) > (+hGet('ols-me-at') || 0)) homeWho(w);
+    }
+    const local = homeLocal(), next = homeMerge(homeDoc, local, homeTogether() && !isHost);
+    homeLast = JSON.stringify(local);
+    if (!hSame(next, homeDoc)) {
+      const p = await homeCall('PUT', '/home', JSON.stringify({ v: homeV, doc: next }));
+      if (p.s === 409) { r = p; continue; }
+      if (p.s !== 200) { homeErr = p.s === 413 ? 'big' : 'offline'; return; }
+      homeV = p.b.v;
+    }
+    if (!home || home.key !== key) return;
+    homeDoc = next; hSet('ols-me-at', String(next.who[home.pid].at)); homeApply(next); homeAt = Date.now(); homeErr = '';
+    homePhotos(next, key).catch(() => {}); return;
+  }
+}
+// changes are noticed by looking, so nothing in the game has to remember to save
+setInterval(() => { if (home && !homeBusy && !homeVisit() && (Date.now() - homeAt > 300e3 || JSON.stringify(homeLocal()) !== homeLast)) homeSync(); homePaint(); }, 10e3);
+document.addEventListener('visibilitychange', () => { if (home) homeSync(); });
+addEventListener('online', () => homeSync());
+const homeReady = homeSync();
+const homeWait = () => Promise.race([homeReady, new Promise(r => setTimeout(r, 4000))]);
+async function homeCreate() {
+  const r = await homeCall('POST', '/home', undefined, null); if (r.s !== 200 || !HKEY.test(r.b.key)) throw 0;
+  home = { key: r.b.key, pid: newPid() }; hSet('ols-home', JSON.stringify(home)); hSet('ols-visit', null); hSet('ols-me-at', null); homeTag = ''; homeV = -1; homeDoc = null; homeLast = ''; homeTag = await homeTagOf(home.key); await homeSync();
+}
+async function homeMoveIn(key) { // they gave me the key
+  if (home && home.key === key) return;
+  home = { key, pid: newPid() }; homeTag = await homeTagOf(key); homeV = -1; homeDoc = null; homeLast = '';
+  try { // been here before (a new device, or a browser that forgot): be the same person again
+    const r = await homeCall('GET', '/home'), n = (me.name || '').toLowerCase(); const w = r.s === 200 && Object.entries(hObj(r.b.doc.who)).find(([p, x]) => HPID.test(p) && n && String(x.n || '').toLowerCase() === n && n !== (them ? them.name : '').toLowerCase());
+    if (w) home.pid = w[0];
+  } catch {}
+  hSet('ols-home', JSON.stringify(home)); hSet('ols-visit', null); hSet('ols-me-at', null); theirTag = homeTag; send({ t: 'home', h: homeTag }); await homeSync();
+}
+function homeAsk(text, yes, go) {
+  const el = $('homeAsk'); el.innerHTML = `<span>${text}</span><button class="pill on" data-y>${yes}</button><button class="pill" data-n>Not now</button>`; el.style.display = 'flex';
+  el.querySelector('[data-n]').onclick = () => el.style.display = 'none';
+  el.querySelector('[data-y]').onclick = async e => { e.currentTarget.disabled = true; try { await go(); } catch { toast('Could not reach the save server · try again in a bit'); } el.style.display = 'none'; };
+}
+async function homeGive() { // make a home if there is none, then hand them the key (over the direct line between you two)
+  if (!home) { await homeCreate(); toast('🏠 Your home is saved online'); }
+  if (conn && conn.open) { send({ t: 'homeKey', key: home.key }); toast(`🔑 Asked ${them ? them.name : 'them'} to move in`); }
+}
+async function homeHello() { theirTag = null; if (home) { homeTag ||= await homeTagOf(home.key); if (!isHost) hSet('ols-visit', '1'); } send({ t: 'home', h: home ? homeTag : '' }); }
+function onHome(m) {
+  if (m.t === 'home') {
+    theirTag = typeof m.h === 'string' ? m.h : '';
+    if (home && theirTag === homeTag) { hSet('ols-visit', null); $('homeAsk').style.display = 'none'; homeSync(); return true; }
+    const mine = home ? !theirTag || isHost : !theirTag && isHost; // only one of you gets asked first
+    if (mine && !homeAsked) { homeAsked = true; setTimeout(() => { if (them && !(home && theirTag === homeTag)) homeAsk(`🏠 Keep one home with <b>${esc(them.name)}</b>? Rooms, photos and love level get saved online for you both.`, 'Yes ♥', homeGive); }, 6000); }
+    return true;
+  }
+  if (m.t === 'homeKey') { if (HKEY.test(m.key) && !(home && home.key === m.key)) homeAsk(`🏠 <b>${esc(them ? them.name : 'They')}</b> wants to share a home with you. Your rooms, photos and love level will be saved online together.`, 'Move in ♥', async () => { await homeMoveIn(m.key); toast('🏠 Moved in ♥'); burst(); }); return true; }
+  return false;
+}
+function homeLine() {
+  if (!home) return 'Only on this device right now';
+  if (homeVisit()) return "You're visiting: your own home is safe and paused";
+  if (homeErr === 'gone') return '⚠️ This home was not found online';
+  if (homeErr === 'big') return '⚠️ The home is full, new changes stay on this device';
+  if (homeErr) return '⚠️ Offline, saved on this device for now';
+  const s = homeAt ? Math.round((Date.now() - homeAt) / 60e3) : -1; return s < 0 ? 'Saving…' : s < 1 ? '✓ Saved online just now' : `✓ Saved online ${s} min ago`;
+}
+function homePaint() { const el = $('homeLine'); if (el) el.textContent = homeLine(); }
+function homeHtml() {
+  return `<h3 style="margin-top:12px">🏠 Our home</h3><div class="hintrow" id="homeLine">${homeLine()}</div><div class="row" style="margin-top:8px">${home ? '' : '<button class="pill on" data-hm="new">Save it online</button>'}${home && them && theirTag !== homeTag ? `<button class="pill on" data-hm="give">🔑 Share it with ${esc(them.name)}</button>` : ''}${home ? '<button class="pill" data-hm="link">🔗 Link for my other device</button>' : ''}</div>`;
+}
+function homeWire() {
+  panel.querySelectorAll('[data-hm]').forEach(b => b.onclick = async () => {
+    const k = b.dataset.hm;
+    if (k === 'link') { const l = location.origin + location.pathname + '#home=' + home.key + '.' + home.pid; try { await navigator.clipboard.writeText(l); toast('Copied. Open it on your other device, and keep it private: it is the key'); } catch { prompt('Open this on your other device (keep it private):', l); } return; }
+    b.disabled = true; try { if (k === 'new') { await homeCreate(); toast('🏠 Saved online'); } else await homeGive(); } catch { toast('Could not reach the save server · try again in a bit'); }
+    if (panel.dataset.k === 'love') { panel.dataset.k = ''; openLove(); }
+  });
+}
+
 // ---------- start ----------
 if (INVITED) { $('sub').textContent = 'You were invited ♥ pick your little you.'; $('go').textContent = 'Join'; }
 $('go').onclick = () => {
@@ -5209,6 +5412,6 @@ $('go').onclick = () => {
   }, 980);
 };
 $('name').addEventListener('keydown', e => { if (e.key === 'Enter') $('go').click(); });
-window.dbg = { preferH264, stunt: stuntStart, stuntAnswer, get stuntState() { return { stunt, pig } }, get weather() { return weather }, wxStart: wxBegin, wxStop: wxEnd, get wxW() { return wxW }, get wxAfter() { return wxAfter }, get wxMerged() { return wxMerged }, get wxRain() { return wxRain }, get wxGlass() { return rainGlassMat }, get wxFlashK() { return wxFlashK }, hemi, tape: { get on() { return tapeOn }, start: tapePlay, stop: tapeHalt, get i() { return tapeI }, get seed() { return tapeSeed }, get draws() { return tapeDraws }, get deck() { return tapeDeck.map(c => c.k === 'pic' ? { k: c.k, picId: c.picId } : { k: c.k, text: c.text }) } }, logMem, get mem() { return mem }, dayKey, lan: { get pending() { return lanPending }, get all() { return lanterns }, place: lanPlace, hold(on) { lanForce = on ? true : null; }, go: lanRelease }, get lanSky() { return (place && place.lanSky) || null }, openScope, closeScope, nearTel, startStrip, shootFrame, get stripRun() { return strip && { seed: strip.seed, i: strip.i, prompts: strip.prompts } }, get lastStrip() { return lastStrip }, get rally() { return game && game.mode === 'rally' ? game : null }, rallyHit, rallyDrop, GATES, carE, exitCar, driveStep, get karts() { return place.karts }, newGame, kartBlocked, eatSnack, setLights, lightV, startCuddle, seatPair, iceServers, get peer() { return peer }, setGfx, get qMode() { return qMode }, get love() { return love }, loveAdd, achieve, radioOn, radioOff, shootStar, roastE, nearFire, sfx, showStream, goPlace, setWatch, startCG, beginCG, get cg() { return cg }, onFun10, showLetter, key, renderer, composer, petMesh, scene, tossBall, get petObj() { return me.petObj }, layDown, hangClick, get picsState() { return picsState }, setHanging: (v, ar) => (hangAr = ar, hanging = v), doEmote, drinkTea, bongHit, weedLvl, tripLvl, get qLevel() { return qLevel }, pvSet, pv, say, get themMesh() { return themMesh }, solidTop, leaveSeat, attack, knocked, startSlide, camera, get meMesh() { return meMesh }, blockAction, undoBlock, toggleBuild, get bKind() { return bKind }, set bKind(v) { bKind = v }, groundAt, faceFor, get lava() { return lava }, say, toggleHands, launchFireworks, startQuiz, answerQuiz, get quiz() { return quiz }, get hand() { return hand }, toggleDoodle, inkLine, doEmote, takePhoto, get found() { return found }, openHats, newGame, throwPop, toggleDecorate, pickCatalog, get decoState() { return decoState }, get game() { return game }, me, get them() { return them }, setPlace, togglePov, turn, jump, keys, get pov() { return pov }, share, cam, get place() { return place } };
+window.dbg = { get home() { return { home, v: homeV, doc: homeDoc, tag: homeTag, theirTag, err: homeErr, at: homeAt, visit: homeVisit() } }, homeSync, homeCreate, homeGive, decoChanged, applyDecoOp, get deco() { return decoState }, get pics() { return picsState }, get lastSnap() { return lastSnap }, get conn() { return conn }, preferH264, stunt: stuntStart, stuntAnswer, get stuntState() { return { stunt, pig } }, get weather() { return weather }, wxStart: wxBegin, wxStop: wxEnd, get wxW() { return wxW }, get wxAfter() { return wxAfter }, get wxMerged() { return wxMerged }, get wxRain() { return wxRain }, get wxGlass() { return rainGlassMat }, get wxFlashK() { return wxFlashK }, hemi, tape: { get on() { return tapeOn }, start: tapePlay, stop: tapeHalt, get i() { return tapeI }, get seed() { return tapeSeed }, get draws() { return tapeDraws }, get deck() { return tapeDeck.map(c => c.k === 'pic' ? { k: c.k, picId: c.picId } : { k: c.k, text: c.text }) } }, logMem, get mem() { return mem }, dayKey, lan: { get pending() { return lanPending }, get all() { return lanterns }, place: lanPlace, hold(on) { lanForce = on ? true : null; }, go: lanRelease }, get lanSky() { return (place && place.lanSky) || null }, openScope, closeScope, nearTel, startStrip, shootFrame, get stripRun() { return strip && { seed: strip.seed, i: strip.i, prompts: strip.prompts } }, get lastStrip() { return lastStrip }, get rally() { return game && game.mode === 'rally' ? game : null }, rallyHit, rallyDrop, GATES, carE, exitCar, driveStep, get karts() { return place.karts }, newGame, kartBlocked, eatSnack, setLights, lightV, startCuddle, seatPair, iceServers, get peer() { return peer }, setGfx, get qMode() { return qMode }, get love() { return love }, loveAdd, achieve, radioOn, radioOff, shootStar, roastE, nearFire, sfx, showStream, goPlace, setWatch, startCG, beginCG, get cg() { return cg }, onFun10, showLetter, key, renderer, composer, petMesh, scene, tossBall, get petObj() { return me.petObj }, layDown, hangClick, get picsState() { return picsState }, setHanging: (v, ar) => (hangAr = ar, hanging = v), doEmote, drinkTea, bongHit, weedLvl, tripLvl, get qLevel() { return qLevel }, pvSet, pv, say, get themMesh() { return themMesh }, solidTop, leaveSeat, attack, knocked, startSlide, camera, get meMesh() { return meMesh }, blockAction, undoBlock, toggleBuild, get bKind() { return bKind }, set bKind(v) { bKind = v }, groundAt, faceFor, get lava() { return lava }, say, toggleHands, launchFireworks, startQuiz, answerQuiz, get quiz() { return quiz }, get hand() { return hand }, toggleDoodle, inkLine, doEmote, takePhoto, get found() { return found }, openHats, newGame, throwPop, toggleDecorate, pickCatalog, get decoState() { return decoState }, get game() { return game }, me, get them() { return them }, setPlace, togglePov, turn, jump, keys, get pov() { return pov }, share, cam, get place() { return place } };
 </script>
 </body></html>
