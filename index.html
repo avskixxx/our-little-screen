@@ -210,6 +210,8 @@
   </div>
 </div></div>
 <div id="homeAsk" style="display:none;position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:9;box-sizing:border-box;width:max-content;max-width:min(560px,calc(100vw - 24px));gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;padding:14px 20px;border-radius:28px;background:#140c18ee;box-shadow:0 0 50px #ff8a3d33;font-size:14px;line-height:1.45"></div>
+<div id="nye" style="display:none;position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:4;padding:7px 16px;border-radius:999px;background:#140c18cc;color:#ffcf6b;font-weight:600;font-size:14px;font-variant-numeric:tabular-nums;pointer-events:none"></div>
+<div id="nyeBig" style="display:none;position:fixed;left:0;right:0;top:26%;text-align:center;z-index:9;pointer-events:none;color:#ffcf6b;font:italic 700 clamp(44px,11vw,120px)/1.05 'Bradley Hand','Segoe Print',cursive;text-shadow:0 0 40px #ff8a3d,0 2px 12px #000a"></div>
 <div id="toast"></div>
 <div id="creator"><div id="crCard"><div id="pvModal" class="pvbox big"></div><div id="crOpts"></div><div class="row" style="justify-content:center;width:100%"><button class="pill" id="crCancel">Cancel</button><button class="pill on" id="crSave">Save ♥</button></div></div></div>
 <div id="flash"></div>
@@ -2407,6 +2409,7 @@ function holdArm(p, mesh, other) { const sd = sideOf(p, other), a = mesh.userDat
 const handHeart = new THREE.Sprite(new THREE.SpriteMaterial({ map: heartTexs.mine, transparent: true, depthWrite: false })); handHeart.scale.setScalar(.18); handHeart.visible = false; scene.add(handHeart);
 const atLan = () => !!lanPending && !me.roast && me.car < 0 && Math.hypot(lanPending.x - me.x, lanPending.z - me.z) < 1.6; // a marshmallow already on the stick comes first: E still eats it
 function useE() { if (me.car < 0 && stuntAnswer()) return; // a stunt waiting for my answer comes first: answering never also enters a kart, pets, roasts or takes a hand
+  if (!atLan() && giftOpen()) return;
   if (atLan()) return; // at a lantern E is a hold (read every frame in tickLan), never a kart, a new s'more, a pet or hands
   if (carE()) return; if (me.roast) { eatSmore(); return; } if (nearTea()) { drinkTea(me); send({ t: 'tea' }); return; } if (nearBong()) { const cough = Math.random() < .35; bongHit(me, cough); send({ t: 'bong', cough }); return; } if (nearTel()) { openScope(); return; } const o = petNearest(); if (nearFire() && !(o && Math.hypot(o.x - me.x, o.z - me.z) < .5) && roastE()) return; // a heeling pet sits ~.8 away: the fire wins unless you're right on the pet
   if (o) { petIt(o); send({ t: 'petpet', whose: o === me.petObj ? 'mine' : 'theirs' }); return; } toggleHands(); }
@@ -3154,7 +3157,7 @@ $('smackb').onclick = () => attack('smack');
 
 function onPlaceChanged() {
   endGame(true); dropHeld(); stuntCancel(true); pigOff(true, false, true); // no stunt and no rider comes along to the next place
-  rebuildDeco(place.id); rebuildPics(place.id); applyMood(); buildHiddenStars(); lanPlaceChanged(); placeChanged3();
+  rebuildDeco(place.id); rebuildPics(place.id); applyMood(); buildHiddenStars(); lanPlaceChanged(); placeChanged3(); giftsDraw(true);
   if (kartSeen[place.id]) { kartsApply(place, kartSeen[place.id]); delete kartSeen[place.id]; } kartsTell(place.id); // parked karts: the host's spots, told again on arrival (a reloaded host starts from the default ones)
   if (decorating) renderDecoPanel(); else if (panel.dataset.k === 'games') closePanel();
 }
@@ -3282,18 +3285,22 @@ function partnerGone() {
   pendingSay = null; them = null; conn = null; if (!myStream) showStream(null);
 }
 let joined = false, rejoinTries = 0, reclaim = isHost && !!ROOM, hostTries = 0;
+let roomId = ROOM, door = false; // door: our home's own room, the same link forever. Whoever comes first opens it, the other one walks in
+const homeRoom = () => 'ols-h' + homeTag, paired = () => !!home && !!homeTag && hGet('ols-paired') === homeTag;
+function openDoor() { door = true; reclaim = false; roomId = homeRoom(); isHost = true; rejoinTries = 0; if (peer) { peer.gone = true; peer.destroy(); } setStatus('opening the door…'); connect(); }
 function rejoin() { // guest: keep knocking for a while (the host may be reloading)
   if (isHost || conn) return;
-  if (++rejoinTries > (joined ? 12 : 4)) { setStatus(joined ? '💔 disconnected, refresh to rejoin' : '🫥 room not found, ask for a new link'); return; }
+  if ((door && rejoinTries >= 2) || (!door && paired() && rejoinTries >= (theirTag === homeTag ? 1 : 3))) return openDoor(); // nobody answers: open up myself, they will find me there
+  if (++rejoinTries > (/^ols-h/.test(roomId) ? 60 : joined ? 12 : 4)) { setStatus(joined ? '💔 disconnected, refresh to rejoin' : '🫥 room not found, ask for a new link'); return; }
   setStatus(joined ? 'reconnecting…' : 'connecting…');
-  setTimeout(() => { if (conn || !peer || peer.destroyed) return; if (peer.disconnected) { try { peer.reconnect(); } catch {} rejoin(); return; } const c = peer.connect(ROOM, { reliable: true }); if (c) wire(c); else rejoin(); }, 2500); // connect() returns nothing while off the signaling server
+  const pr = peer; setTimeout(() => { if (isHost || pr !== peer || conn || !peer || peer.destroyed) return; if (peer.disconnected) { try { peer.reconnect(); } catch {} rejoin(); return; } const c = peer.connect(roomId, { reliable: true }); if (c) wire(c); else rejoin(); }, 2500); // connect() returns nothing while off the signaling server
 }
 function wire(c) {
   conn = c;
   if (!isHost) setTimeout(() => { if (conn === c && !c.open) { conn = null; try { c.close(); } catch {} rejoin(); } }, 7000); // a knock that never opens: try again
   c.on('open', () => { send({ t: 'hello', name: me.name, look: me.look, dm: isHost ? 0 : 1 }); if (!isHost) send({ t: 'decoMine', all: decoState }); }); // the guest's decorations go along, and the host merges them before it answers with the shared set
   c.on('data', m => { c.rx = performance.now(); if (m && m.t === 'hello') { joined = true; rejoinTries = 0; } if (document.hidden) clock.getElapsedTime(); onData(m); }); // a hidden tab draws no frames, so its clock stands still: move it here (hidden only), or a game they start now is stamped in the past and ends the moment I am back
-  c.on('close', () => { if (conn !== c) return; partnerGone(); setStatus(isHost ? '💌 waiting… send the invite link' : 'reconnecting…'); rejoin(); }); // a replaced connection closing late must not end the live one
+  c.on('close', () => { if (conn !== c) return; partnerGone(); setStatus(isHost ? '💌 waiting… send the invite link' : 'reconnecting…'); if (isHost && !door && paired() && theirTag === homeTag) return openDoor(); rejoin(); }); // a replaced connection closing late must not end the live one
 }
 // relay passwords from our tiny Cloudflare Worker, so the two of you connect on any network (falls back to direct-only if it can't be reached)
 let ICE = null, iceAt = 0;
@@ -3304,11 +3311,12 @@ async function iceServers() {
 }
 async function connect() {
   const [ice] = await Promise.all([iceServers(), homeWait()]); // our home first, so what the two of you compare is up to date
-  const id = isHost ? (reclaim ? ROOM : 'ols-' + Math.random().toString(36).slice(2, 8)) : undefined;
+  if (!door && home && homeTag && !peer && (!ROOM || ROOM === homeRoom() || (ROOM === OWN && paired()))) { door = true; isHost = true; reclaim = false; roomId = homeRoom(); }
+  const id = isHost ? (door ? roomId : reclaim ? ROOM : 'ols-' + Math.random().toString(36).slice(2, 8)) : undefined;
   const p = peer = new Peer(id, ice ? { debug: 1, config: { iceServers: ice, iceTransportPolicy: params.has('relay') ? 'relay' : 'all' } } : { debug: 1 });
   p.on('open', pid => {
-    if (isHost) { myRoom = pid; hostTries = 0; try { sessionStorage.setItem('ols-own-room', pid); } catch {} history.replaceState(null, '', '?room=' + pid + (HOUR_OVERRIDE !== null ? '&hour=' + HOUR_OVERRIDE : '')); setStatus(conn && conn.open && them ? `💞 together with ${them.name}` : '💌 waiting… send the invite link'); } // ('open' comes again after every signalling reconnect, while the two of you are still connected)
-    else { myRoom = ROOM; if (conn) { if (conn.open && them) setStatus(`💞 together with ${them.name}`); return; } setStatus('connecting…'); wire(p.connect(ROOM, { reliable: true })); } // never knock again over a live (or pending) connection: a second knock would replace it and drop everything I send
+    if (isHost) { myRoom = pid; hostTries = 0; try { sessionStorage.setItem('ols-own-room', pid); } catch {} history.replaceState(null, '', '?room=' + pid + (HOUR_OVERRIDE !== null ? '&hour=' + HOUR_OVERRIDE : '') + (params.has('homeapi') ? '&homeapi=' + params.get('homeapi') : '')); setStatus(conn && conn.open && them ? `💞 together with ${them.name}` : '💌 waiting… send the invite link'); } // ('open' comes again after every signalling reconnect, while the two of you are still connected)
+    else { myRoom = roomId; if (conn) { if (conn.open && them) setStatus(`💞 together with ${them.name}`); return; } setStatus('connecting…'); wire(p.connect(roomId, { reliable: true })); } // never knock again over a live (or pending) connection: a second knock would replace it and drop everything I send
   });
   // a returning partner replaces a connection that has gone quiet instead of being turned away
   p.on('connection', c => { if (conn && conn.open && performance.now() - (conn.rx || 0) < 4000) { c.close(); return; } if (conn) { const old = conn; partnerGone(); old.close(); } wire(c); });
@@ -3318,6 +3326,7 @@ async function connect() {
     call = c; c.answer(); c.on('stream', s => { if (!myStream) showStream(s); }); });
   p.on('error', e => {
     if (p.gone) return;
+    if (door && isHost && e.type === 'unavailable-id') { p.gone = true; p.destroy(); isHost = false; rejoinTries = 0; if (!joined && place && me.seat < 0) { const q = place.spawn[1]; Object.assign(me, { x: q[0], z: q[1], tx: q[0], tz: q[1] }); } setStatus('walking in…'); setTimeout(connect, 300); return; } // they are home already (or my own old tab is still fading): go in as the second one
     if (isHost && reclaim && e.type === 'unavailable-id') { // after a reload the server may still hold our old id for a moment
       p.gone = true; p.destroy();
       if (++hostTries > 8) { reclaim = false; try { sessionStorage.removeItem('ols-own-room'); } catch {} }
@@ -3530,7 +3539,7 @@ $('radiob').onclick = openRadio;
 // ---------- our love level: do sweet things together, level up, unlock achievements ----------
 const LV = [[0, 'just met'], [30, 'crushing'], [90, 'talking stage'], [180, 'dating'], [320, 'official'], [520, 'in love'], [800, 'soulmates'], [1200, 'forever'], [1800, 'legendary ♾']];
 const ACH = { cuddle: '🫂 Cuddle puddle', race: '🏁 Won a car race', hug: '🤗 First hug', kiss: '💋 First kiss', dance: '💃 First slow dance', beachdance: '🌅 Slow dance on the beach', massage: '💆 Spa day', letter: '✉️ Love letter', watch30: '🍿 30 min watching together',
-  days7: '📅 7 days together', match5: '💞 Matched 5 times', rpswin: '✊ Played RPS to 3', stare: '👀 Had a staring contest', wish: '🌠 Made a wish', smore: "🔥 Perfect s'more", places: '🗺 Been everywhere', pets: '🐾 Pet playdate', wall: '📌 Photo on the wall', fetch: '🎾 Good pet', rally10: '🎈 10 in a row', rally25: '🎈 25 in a row', strip: '🎞 First photo strip', strip4: '🌟 Nailed all four poses', lantern: '🏮 First lantern', lantern10: '🏮 Ten lanterns in the sky', umbrella: '☂️ Shared an umbrella', storm: '⛈ Watched a storm together', five: '✋ Perfect high five', trust: '🫣 Caught you', pig: '🐒 Piggyback ride' };
+  days7: '📅 7 days together', match5: '💞 Matched 5 times', rpswin: '✊ Played RPS to 3', stare: '👀 Had a staring contest', wish: '🌠 Made a wish', smore: "🔥 Perfect s'more", places: '🗺 Been everywhere', pets: '🐾 Pet playdate', wall: '📌 Photo on the wall', fetch: '🎾 Good pet', rally10: '🎈 10 in a row', rally25: '🎈 25 in a row', strip: '🎞 First photo strip', strip4: '🌟 Nailed all four poses', lantern: '🏮 First lantern', lantern10: '🏮 Ten lanterns in the sky', umbrella: '☂️ Shared an umbrella', storm: '⛈ Watched a storm together', nye: '🎆 Midnight together', five: '✋ Perfect high five', trust: '🫣 Caught you', pig: '🐒 Piggyback ride' };
 let love = { xp: 0, ach: {}, days: [], places: [], matches: 0, watchMin: 0, lastLv: 1 };
 try { love = { ...love, ...JSON.parse(localStorage.getItem('ols-love') || '{}') }; } catch {}
 let wishes = []; try { wishes = JSON.parse(localStorage.getItem('ols-wishes') || '[]'); } catch {}
@@ -4065,15 +4074,15 @@ function openCouple() {
   claimPanel();
   panel.dataset.k = 'couple'; panel.classList.remove('side');
   const G = [['wyr', 'Both pick, see if you match'], ['deep', 'Cards to talk about real stuff'], ['tod', 'Take turns, cute dares'], ['rps', 'First to 3 wins'], ['stare', 'Face each other, first to move loses']];
-  panel.innerHTML = `<h3>💞 Just us</h3><div class="grid">${G.map(([k, d]) => `<button class="tile" data-cg="${k}"><b>${CG_NAME[k]}</b><span>${d}</span></button>`).join('')}</div>
-    <h3 style="margin-top:14px">💗 Couple moves</h3><div class="grid"><button class="tile" data-mv="cuddle"><b>🫂 Cuddle</b><span>on the nearest couch, or next to them if they're lying down</span></button><button class="tile" data-mv="smooch"><b>💋 Kiss</b><span>walk up close first</span></button><button class="tile" data-mv="slowdance"><b>💃 Slow dance</b><span>pull them in for a sway</span></button><button class="tile" data-mv="hug"><b>🤗 Hug</b><span>a big squeeze</span></button><button class="tile" data-mv="massage"><b>💆 Massage</b><span>shoulders or back rub</span></button><button class="tile" data-st="five"><b>🙌 High five</b><span>they have 2 seconds to slap it (${kE})</span></button><button class="tile" data-st="fall"><b>🫣 Trust fall</b><span>fall backwards… they catch you with ${kE}</span></button><button class="tile" data-st="pig"><b>🐒 Piggyback</b><span>hop on their back · ${kJump} hops off</span></button><button class="tile" id="lanTile"><b>🏮 Light a lantern</b><span>outside · write a few words · you both hold E to send it up</span></button></div>
+  panel.innerHTML = `<div id="qodBox"></div><h3 style="margin-top:14px">💞 Just us</h3><div class="grid">${G.map(([k, d]) => `<button class="tile" data-cg="${k}"><b>${CG_NAME[k]}</b><span>${d}</span></button>`).join('')}</div>
+    <h3 style="margin-top:14px">💗 Couple moves</h3><div class="grid"><button class="tile" data-mv="cuddle"><b>🫂 Cuddle</b><span>on the nearest couch, or next to them if they're lying down</span></button><button class="tile" data-mv="smooch"><b>💋 Kiss</b><span>walk up close first</span></button><button class="tile" data-mv="slowdance"><b>💃 Slow dance</b><span>pull them in for a sway</span></button><button class="tile" data-mv="hug"><b>🤗 Hug</b><span>a big squeeze</span></button><button class="tile" data-mv="massage"><b>💆 Massage</b><span>shoulders or back rub</span></button><button class="tile" data-st="five"><b>🙌 High five</b><span>they have 2 seconds to slap it (${kE})</span></button><button class="tile" data-st="fall"><b>🫣 Trust fall</b><span>fall backwards… they catch you with ${kE}</span></button><button class="tile" data-st="pig"><b>🐒 Piggyback</b><span>hop on their back · ${kJump} hops off</span></button><button class="tile" id="giftTile"><b>🎁 Leave a surprise</b><span>it waits in the room until they open it, even if you're offline</span></button><button class="tile" id="lanTile"><b>🏮 Light a lantern</b><span>outside · write a few words · you both hold E to send it up</span></button></div>
     <h3 style="margin-top:14px">✉️ Love letter</h3><div class="row" style="margin-top:0"><input id="noteIn" maxlength="220" placeholder="write them something sweet…" value="${esc(noteDraft)}" style="flex:1;border:0;border-radius:999px;padding:10px 16px;background:#ffffff14;color:var(--ink);font:inherit"><button class="pill on" id="noteSend">Send ✉️</button></div>
     ${notes.length ? `<div class="row hintrow">📬 letters you got: ${notes.slice(-6).reverse().map((n, i) => `<button class="pill" data-note="${notes.length - 1 - i}">${esc(n.from)} · ${new Date(n.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</button>`).join('')}</div>` : ''}`;
   panel.style.display = 'block';
   panel.querySelectorAll('[data-cg]').forEach(b => b.onclick = () => startCG(b.dataset.cg));
   panel.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => doEmote(b.dataset.mv));
   panel.querySelectorAll('[data-st]').forEach(b => b.onclick = () => stuntStart(b.dataset.st));
-  $('lanTile').onclick = openLantern;
+  $('lanTile').onclick = openLantern; $('giftTile').onclick = openGift; qodPaint();
   panel.querySelectorAll('[data-note]').forEach(b => b.onclick = () => showLetter(notes[+b.dataset.note]));
   $('noteIn').oninput = e => noteDraft = e.target.value;
   $('noteSend').onclick = () => { const text = $('noteIn').value.trim(); if (!text) return; if (!them) { toast('Invite them first ♥'); return; } noteDraft = ''; send({ t: 'note', text, from: me.name }); floatText(me, '✉️ sent!', '#ff9ab8'); closePanel(); loveAdd(10); achieve('letter'); };
@@ -5145,10 +5154,11 @@ function onStunt(m) { // safe with nobody here and with nothing going on: whatev
   }
 }
 
-function tick13(dt, t) { if (strip) tickStrip(); else if (stripPending && !game && me.car < 0 && $('photo').style.display !== 'flex') { const v = stripPending; stripPending = null; showStrip(v); } tickLan(dt, t); tickTape(); tickWeather(dt, t); tickStunt(); } // per-frame hook for the newest features (the rally balloon ticks inside tickGame, next to the other little games)
+function tick13(dt, t) { if (strip) tickStrip(); else if (stripPending && !game && me.car < 0 && $('photo').style.display !== 'flex') { const v = stripPending; stripPending = null; showStrip(v); } tickLan(dt, t); tickGift(t); tickTape(); tickWeather(dt, t); tickStunt(); } // per-frame hook for the newest features (the rally balloon ticks inside tickGame, next to the other little games)
 function onFun13(m) {
   switch (m.t) {
     case 'home': case 'homeKey': return onHome(m);
+    case 'homePing': if (homeTogether()) homeSync(); return true;
     case 'hello': homeHello(); send({ t: 'lanAll', all: lanterns }); send({ t: 'memAll', all: mem }); // both sides send theirs: the two skies (and the two memory logs) become the union
       send({ t: 'tape', dd: doodling ? 1 : 0 });
       if (isHost) setTimeout(tapeTell, 800); // after the photos, lanterns and memories have crossed, so their deck is built from the same things as mine
@@ -5215,7 +5225,7 @@ function homeLove(a, b) { // the better of the two on every line, the same answe
   return out;
 }
 function homeMerge(r, l, keepDeco) { // r: the home online, l: this device. Rooms: the latest edit of each place wins. Everything else adds up. keepDeco: leave the online rooms alone
-  r = hObj(r); l = hObj(l); const out = { f: 1, deco: { ...hObj(r.deco) }, lights: { ...hObj(r.lights) }, who: { ...hObj(r.who) } };
+  r = hObj(r); l = hObj(l); const out = { ...r, f: 1, deco: { ...hObj(r.deco) }, lights: { ...hObj(r.lights) }, who: { ...hObj(r.who) } };
   if (!keepDeco) {
     for (const [id, d] of Object.entries(hObj(l.deco))) { const o = out.deco[id], a = o ? +o.ts || (decoFull(o) ? 1 : 0) : -1, b = +d.ts || (decoFull(d) ? 1 : 0); if (b > a) out.deco[id] = d; }
     for (const [id, v] of Object.entries(hObj(l.lights))) { const o = out.lights[id]; if (!o || v[1] > o[1]) out.lights[id] = v; }
@@ -5224,6 +5234,9 @@ function homeMerge(r, l, keepDeco) { // r: the home online, l: this device. Room
   for (const id of new Set([...Object.keys(hObj(rp.places)), ...Object.keys(hObj(lp.places))])) places[id] = hBy(hObj(rp.places)[id], hObj(lp.places)[id], q => q.id, 400).filter(q => !dead.has(q.id));
   out.pics = { places, gone };
   out.love = homeLove(r.love, l.love);
+  out.qod = {}; for (const d of [...new Set([...Object.keys(hObj(r.qod)), ...Object.keys(hObj(l.qod))])].sort().slice(-400)) { const a = { ...hObj(hObj(r.qod)[d]) }; for (const [p, x] of Object.entries(hObj(hObj(l.qod)[d]))) if (Array.isArray(x) && !(a[p] && a[p][1] >= x[1])) a[p] = x; out.qod[d] = a; }
+  const gs = { ...hObj(r.gifts) }; for (const [id, g] of Object.entries(hObj(l.gifts))) { const o = gs[id]; gs[id] = o ? { ...o, open: o.open && g.open ? Math.min(o.open, g.open) : o.open || g.open || 0 } : g; } // opened once is opened
+  const gl = Object.entries(gs).sort((a, b) => (a[1].open ? 1 : 0) - (b[1].open ? 1 : 0) || b[1].at - a[1].at); out.gifts = Object.fromEntries(gl.slice(0, 80));
   out.lan = hBy(r.lan, l.lan, x => x.id, 400);
   const days = new Set(), ids = new Set(); out.mem = [];
   for (const m of [...hArr(r.mem), ...hArr(l.mem)]) { const k = m.d + '|' + m.x; if (days.has(k) || ids.has(m.id)) continue; days.add(k); ids.add(m.id); out.mem.push(m); }
@@ -5266,7 +5279,7 @@ function homeLocal() {
   }
   const snap = meSnap(), old = homeDoc && homeDoc.who && homeDoc.who[home.pid], was = old && { n: old.n, look: old.look, hat: old.hat, pet: old.pet, petName: old.petName };
   const w = { ...snap, at: old && hSame(was, snap) ? old.at : Date.now(), found: [...found].sort(), wishes: wishes.slice(-50), notes: notes.slice(-40) };
-  return { deco, lights, pics: { places, gone: picsState.gone }, love, lan: lanterns, mem, who: { [home.pid]: w } };
+  return { deco, lights, pics: { places, gone: picsState.gone }, love, lan: lanterns, mem, qod, gifts, who: { [home.pid]: w } };
 }
 function homeWho(w) { // who you are, on a device that has not seen you yet (or saw an older you)
   if (!w) return;
@@ -5297,7 +5310,8 @@ function homeApply(doc, force) { // force: coming back from a visit, the home on
   let n = 0; const have = new Set(lanterns.map(l => l.id)); for (const o of hArr(doc.lan)) { const r = lanClean(o); if (r && !have.has(r.id)) { have.add(r.id); lanterns.push(r); n++; } }
   if (n) { lanSort(); saveLan(); for (const id in built) rebuildLanSky(id); }
   n = 0; for (const e of hArr(doc.mem)) if (memAdd(e, true)) n++; if (n) saveMem();
-  homeWho(hObj(doc.who)[home.pid]);
+  qod = JSON.parse(JSON.stringify(hObj(doc.qod))); gifts = JSON.parse(JSON.stringify(hObj(doc.gifts))); hSet('ols-qod', JSON.stringify(qod)); hSet('ols-gifts', JSON.stringify(gifts)); qodPaint();
+  homeWho(hObj(doc.who)[home.pid]); homeTold();
 }
 async function homePhotos(doc, key) { // photos travel one by one, next to the rest: up if the home lacks them, down if this device does
   for (const id in picsState.places) for (const q of picsState.places[id].slice()) if (q.img && !homePics.has(q.id)) { const r = await homeCall('PUT', '/pic/' + q.id, q.img, key); if (r.s === 200) homePics.add(q.id); }
@@ -5331,7 +5345,7 @@ async function homeRun() {
       homeV = p.b.v;
     }
     if (!home || home.key !== key) return;
-    homeDoc = next; hSet('ols-me-at', String(next.who[home.pid].at)); homeApply(next); homeAt = Date.now(); homeErr = '';
+    homeDoc = next; hSet('ols-me-at', String(next.who[home.pid].at)); homeApply(homeMerge(next, { qod, gifts })); homeAt = Date.now(); homeErr = '';
     homePhotos(next, key).catch(() => {}); return;
   }
 }
@@ -5352,7 +5366,7 @@ async function homeMoveIn(key) { // they gave me the key
     const r = await homeCall('GET', '/home'), n = (me.name || '').toLowerCase(); const w = r.s === 200 && Object.entries(hObj(r.b.doc.who)).find(([p, x]) => HPID.test(p) && n && String(x.n || '').toLowerCase() === n && n !== (them ? them.name : '').toLowerCase());
     if (w) home.pid = w[0];
   } catch {}
-  hSet('ols-home', JSON.stringify(home)); hSet('ols-visit', null); hSet('ols-me-at', null); theirTag = homeTag; send({ t: 'home', h: homeTag }); await homeSync();
+  hSet('ols-home', JSON.stringify(home)); hSet('ols-visit', null); hSet('ols-me-at', null); hSet('ols-paired', homeTag); theirTag = homeTag; send({ t: 'home', h: homeTag }); await homeSync();
 }
 function homeAsk(text, yes, go) {
   const el = $('homeAsk'); el.innerHTML = `<span>${text}</span><button class="pill on" data-y>${yes}</button><button class="pill" data-n>Not now</button>`; el.style.display = 'flex';
@@ -5367,7 +5381,7 @@ async function homeHello() { theirTag = null; if (home) { homeTag ||= await home
 function onHome(m) {
   if (m.t === 'home') {
     theirTag = typeof m.h === 'string' ? m.h : '';
-    if (home && theirTag === homeTag) { hSet('ols-visit', null); $('homeAsk').style.display = 'none'; homeSync(); return true; }
+    if (home && theirTag === homeTag) { hSet('ols-paired', homeTag); hSet('ols-visit', null); $('homeAsk').style.display = 'none'; homeSync(); return true; }
     const mine = home ? !theirTag || isHost : !theirTag && isHost; // only one of you gets asked first
     if (mine && !homeAsked) { homeAsked = true; setTimeout(() => { if (them && !(home && theirTag === homeTag)) homeAsk(`🏠 Keep one home with <b>${esc(them.name)}</b>? Rooms, photos and love level get saved online for you both.`, 'Yes ♥', homeGive); }, 6000); }
     return true;
@@ -5385,16 +5399,141 @@ function homeLine() {
 }
 function homePaint() { const el = $('homeLine'); if (el) el.textContent = homeLine(); }
 function homeHtml() {
-  return `<h3 style="margin-top:12px">🏠 Our home</h3><div class="hintrow" id="homeLine">${homeLine()}</div><div class="row" style="margin-top:8px">${home ? '' : '<button class="pill on" data-hm="new">Save it online</button>'}${home && them && theirTag !== homeTag ? `<button class="pill on" data-hm="give">🔑 Share it with ${esc(them.name)}</button>` : ''}${home ? '<button class="pill" data-hm="link">🔗 Link for my other device</button>' : ''}</div>`;
+  return `<h3 style="margin-top:12px">🏠 Our home</h3><div class="hintrow" id="homeLine">${homeLine()}</div><div class="row" style="margin-top:8px">${home ? '' : '<button class="pill on" data-hm="new">Save it online</button>'}${home && them && theirTag !== homeTag ? `<button class="pill on" data-hm="give">🔑 Share it with ${esc(them.name)}</button>` : ''}${home ? '<button class="pill" data-hm="room">💌 Our link</button><button class="pill" data-hm="link">🔗 Link for my other device</button>' : ''}</div>${home ? '<div class="row hintrow">Our link never changes: you can both bookmark it</div>' : ''}`;
 }
 function homeWire() {
   panel.querySelectorAll('[data-hm]').forEach(b => b.onclick = async () => {
     const k = b.dataset.hm;
+    if (k === 'room') { homeTag ||= await homeTagOf(home.key); const l = location.origin + location.pathname + '?room=' + homeRoom(); try { await navigator.clipboard.writeText(l); toast('💌 Copied. This one never changes, bookmark it'); } catch { prompt('Our link:', l); } return; }
     if (k === 'link') { const l = location.origin + location.pathname + '#home=' + home.key + '.' + home.pid; try { await navigator.clipboard.writeText(l); toast('Copied. Open it on your other device, and keep it private: it is the key'); } catch { prompt('Open this on your other device (keep it private):', l); } return; }
     b.disabled = true; try { if (k === 'new') { await homeCreate(); toast('🏠 Saved online'); } else await homeGive(); } catch { toast('Could not reach the save server · try again in a bit'); }
     if (panel.dataset.k === 'love') { panel.dataset.k = ''; openLove(); }
   });
 }
+
+// ---------- question of the day: one each, and theirs stays locked until yours is in ----------
+const QOD = ['What made you smile today?', 'What is a small thing I do that you love?', 'Where should we wake up tomorrow, if money was nothing?', 'What song is us right now?', 'What did you think the first time you saw me?', 'What is one thing you want us to try this month?', 'What food would you eat with me at 3am?', 'What is your favourite photo of us, and why?', 'When did you know?', 'What is something you never told me but want to?', 'What would our dream place look like inside?', 'What is the funniest thing that ever happened to us?', 'What do you need more of from me this week?', 'What is a smell that reminds you of me?', 'If we had a whole day with no phones, what would we do?', 'What is one thing you are proud of lately?', 'What movie would we survive the longest in?', 'What is your favourite thing about how we talk?', 'What do you want to be better at next year?', 'What would you name our first pet?', 'What is a moment with me you would live again?', 'What are you looking forward to the most?', 'What is something I taught you?', 'What is something you want to learn together?', 'What is the best gift you ever got?', 'What did little you dream about?', 'What are we like when we are 70?', 'What always calms you down?', 'What was the best part of this week?', 'What is a trip we have to take?', 'What outfit of mine is your favourite?', 'What is your love language today?', 'What would our song be called?', 'What is the bravest thing you ever did?', 'What tradition should we start?', 'What do you miss when I am not around?', 'What is one habit of mine that is secretly cute?', 'If you could relive one of our dates, which one?', 'What is a fear you want to beat?', 'What should we cook together next?', 'What did you almost text me today?', 'What makes you feel the most loved?', 'What is a place in Montréal that feels like ours?', 'What is a compliment you still think about?', 'What is our best inside joke?', 'What would you do with one extra hour every day?', 'What is something you want to thank me for?', 'What is your perfect lazy Sunday?', 'What show should we start next?', 'What do your friends say about us?', 'What is the most us thing we have ever done?', 'What is something you want to do before you turn 30?', 'What would you put in a time capsule of us?', 'What is a hard thing we got through well?', 'What do you think I am the best at?', 'What cartoon couple are we?', 'What is one thing you want me to ask you more often?', 'What did today teach you?', 'What would you grab first if we had to run away tonight?', 'What is the sweetest dream you had about us?', 'What are three words for us right now?', 'What is one promise you want to make me?'];
+const lGet = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v && typeof v === 'object' ? v : d; } catch { return d; } };
+let qod = lGet('ols-qod', {}), qodDraft = '';
+const qodQ = d => { const [y, m, dd] = d.split('-').map(Number); return QOD[Math.round(Date.UTC(y, m - 1, dd) / 864e5) % QOD.length]; };
+const whoName = pid => { const w = homeDoc && hObj(homeDoc.who)[pid]; return w && w.n ? String(w.n) : them ? them.name : 'them'; };
+const qodOther = d => Object.keys(hObj(qod[d])).find(p => home && p !== home.pid);
+function qodHtml() {
+  const d = dayKey(), a = hObj(qod[d]), mine = home && a[home.pid], o = home && qodOther(d);
+  const say = (p, x) => `<div style="margin-top:6px"><b style="color:#ff9ab8">${esc(p === home.pid ? 'You' : whoName(p))}</b> · ${esc(x[0])}</div>`;
+  let s = `<h3>💭 Question of the day</h3><div style="font-size:15px;line-height:1.4">${esc(qodQ(d))}</div>`;
+  if (!home) return s + '<div class="row hintrow">Save your home online first (💗 Lv → Save it online), then you can both answer, even at different times</div>';
+  if (!mine) s += `<div class="row" style="margin-top:8px"><input id="qodIn" maxlength="280" placeholder="${o ? esc(whoName(o)) + ' answered 🔒 answer to see it' : 'your answer…'}" value="${esc(qodDraft)}" style="flex:1;border:0;border-radius:999px;padding:10px 16px;background:#ffffff14;color:var(--ink);font:inherit"><button class="pill on" id="qodGo">Answer</button></div>`;
+  else s += say(home.pid, mine) + (o ? say(o, a[o]) : '<div class="row hintrow">🔒 theirs shows up here once they answer</div>');
+  const past = Object.keys(qod).filter(k => k !== d && Object.keys(hObj(qod[k])).length > 1 && qod[k][home.pid]).sort().reverse().slice(0, 30);
+  if (past.length) s += `<details style="margin-top:8px"><summary class="hintrow" style="cursor:pointer">📖 ${past.length} past answer${past.length === 1 ? '' : 's'}</summary>${past.map(k => `<div style="margin:10px 0"><div class="hintrow">${esc(k)} · ${esc(qodQ(k))}</div>${Object.entries(qod[k]).map(([p, x]) => say(p, x)).join('')}</div>`).join('')}</details>`;
+  return s;
+}
+function qodPaint() {
+  const el = $('qodBox'); if (!el || (document.activeElement && document.activeElement.id === 'qodIn')) return;
+  el.innerHTML = qodHtml(); const i = $('qodIn'); if (!i) return;
+  const go = () => { const x = i.value.trim(); if (!x || !home) return; i.blur(); qodDraft = ''; const d = dayKey(); (qod[d] ||= {})[home.pid] = [x, Date.now()]; hSet('ols-qod', JSON.stringify(qod)); qodPaint(); sfx('letter'); loveAdd(4); homeTell(); if (qodOther(d)) burst(); };
+  i.oninput = () => qodDraft = i.value; i.onkeydown = e => { if (e.key === 'Enter') go(); }; $('qodGo').onclick = go;
+}
+const homeTell = () => homeSync().then(() => send({ t: 'homePing' })); // saved: tell them to look
+
+// ---------- surprises: leave something in a room, it waits there until they open it ----------
+const GIFTS = [['💌', 'note'], ['🎁', 'gift'], ['💐', 'flowers', 'flowers'], ['🧸', 'teddy', 'teddy'], ['🎈', 'balloons', 'balloons'], ['🍫', 'chocolate'], ['💍', 'ring'], ['🍕', 'pizza']];
+let gifts = lGet('ols-gifts', {}), giftG = null, giftPl = '', giftKey = '', giftPick = 0, giftDraft = '', giftSaid = '';
+const giftsHere = () => home && !homeVisit() && place ? Object.entries(gifts).filter(([, g]) => g && !g.open && g.pl === place.id && Number.isFinite(g.x) && Number.isFinite(g.z)) : [];
+function giftsDraw(force) {
+  const L = giftsHere(), key = place.id + L.map(([id]) => id).join(); if (!force && key === giftKey) return; giftKey = key;
+  if (giftG) { scene.remove(giftG); disposeTree(giftG); } giftG = new THREE.Group(); scene.add(giftG);
+  for (const [id, g] of L) {
+    const m = new THREE.Group(); m.position.set(g.x, colTopAt(place, g.x, g.z), g.z); m.userData.id = id;
+    if (g.k === 0) { const e = put(rbox(.36, .25, .03, '#fff1dc', .015), 0, .42, 0, m); put(new THREE.Mesh(SPH, GLOW('#ff5a7a', 1.6)), 0, 0, .025, e).scale.set(.045, .045, .02); m.userData.top = e; }
+    else { const c = ['#ff7a9a', '#a77bff', '#ffb347', '#5ab0ff'][g.k % 4]; const b = new THREE.Group(); m.add(b); put(rbox(.38, .3, .38, c, .03), 0, .17, 0, b); put(rbox(.42, .08, .42, c, .02), 0, .34, 0, b); put(rbox(.07, .39, .43, '#fff1dc', .01), 0, .19, 0, b); put(rbox(.43, .39, .07, '#fff1dc', .01), 0, .19, 0, b); for (const s of [-1, 1]) { const w = put(new THREE.Mesh(SPH, M('#fff1dc')), s * .08, .43, 0, b); w.scale.set(.09, .05, .05); w.rotation.z = s * .5; } m.userData.top = b; }
+    giftG.add(m);
+  }
+}
+const giftNear = () => { let b = null, bd = 1.3; for (const [id, g] of giftsHere()) { const d = Math.hypot(g.x - me.x, g.z - me.z); if (d < bd) { bd = d; b = id; } } return b; };
+function giftOpen() { // true when E was used on one
+  const id = giftNear(); if (!id || gifts[id].by === home.pid) return false; const g = gifts[id], K = GIFTS[g.k] || GIFTS[1];
+  g.open = Date.now(); hSet('ols-gifts', JSON.stringify(gifts)); giftsDraw(true); burst(); sfx('match'); loveAdd(6);
+  showLetter({ text: `${K[0]}  ${g.text || ''}`.trim(), from: whoName(g.by) });
+  if (K[2] && DECO_BUILD[K[2]]) { const op = { op: 'add', it: { k: K[2], x: g.x, z: g.z, r: 0, u: 'gift' + id } }; applyDecoOp(place.id, op); decoChanged(op); toast(`${K[0]} It stays in your room now`); }
+  homeTell(); return true;
+}
+function tickGift(t) {
+  if (!giftG || !place) return; giftsDraw(); // only rebuilds when what is waiting here changed
+  for (const m of giftG.children) { const o = m.userData.top; o.rotation.y = Math.sin(t * 1.1 + m.position.x) * .5; o.position.y = (m.userData.top.isMesh ? .42 : 0) + Math.abs(Math.sin(t * 2.2 + m.position.z)) * .05; }
+  const id = giftNear(); if (!id) giftSaid = ''; else if (id !== giftSaid) { giftSaid = id; floatText(me, gifts[id].by === home.pid ? 'for them 🤫' : `${kE} open it!`, '#ffcf6b'); }
+}
+function openGift() {
+  claimPanel(); panel.dataset.k = 'gift'; panel.classList.remove('side'); const mine = home ? Object.values(gifts).filter(g => g.by === home.pid && !g.open).length : 0;
+  panel.innerHTML = `<h3>🎁 Leave a surprise</h3>${home ? `<div class="row" style="margin-top:0">${GIFTS.map(([e, n], i) => `<button class="pill${giftPick === i ? ' on' : ''}" data-gk="${i}" title="${n}">${e}</button>`).join('')}</div>
+    <div class="row"><input id="giftIn" maxlength="200" placeholder="say something with it…" value="${esc(giftDraft)}" style="flex:1;border:0;border-radius:999px;padding:10px 16px;background:#ffffff14;color:var(--ink);font:inherit"><button class="pill on" id="giftGo">Leave it here</button></div>
+    <div class="row hintrow">It waits right where you stand, in ${esc(place.name)}, until they open it · 💐 🧸 🎈 stay as decoration${mine ? ` · ${mine} still waiting` : ''}</div>` : '<div class="hintrow">Save your home online first (💗 Lv → Save it online), so it can wait for them</div>'}`;
+  panel.style.display = 'block'; if (!home) return;
+  panel.querySelectorAll('[data-gk]').forEach(b => b.onclick = () => { giftPick = +b.dataset.gk; openGift(); }); $('giftIn').oninput = e => giftDraft = e.target.value;
+  $('giftGo').onclick = () => {
+    if (homeVisit()) return toast('You are visiting · leave it in your own home'); const text = $('giftIn').value.trim(); if (!text && giftPick === 0) return toast('Write something first ♥');
+    const B = place.box || place.bounds, cl = (v, a, b) => +Math.max(a + .3, Math.min(b - .3, v)).toFixed(2), id = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    gifts[id] = { by: home.pid, k: giftPick, text, at: Date.now(), pl: place.id, x: cl(me.x + Math.sin(me.ry) * .7, B[0], B[1]), z: cl(me.z + Math.cos(me.ry) * .7, B[2], B[3]), open: 0 };
+    hSet('ols-gifts', JSON.stringify(gifts)); giftDraft = ''; closePanel(); giftsDraw(true); sfx('pop'); toast('🤫 Left it here for them'); homeTell();
+  };
+}
+let homeNews = '';
+function homeTold() { // what changed at home that you would want to know, said once
+  if (!started || !home || homeVisit()) return; const d = dayKey(), o = qodOther(d), mine = hObj(qod[d])[home.pid], w = Object.values(gifts).filter(g => g && !g.open && g.by !== home.pid);
+  const key = [d, w.length, !!o, !!mine].join(); if (key === homeNews) return; const first = !homeNews; homeNews = key; const msg = [];
+  if (w.length) msg.push(`🎁 Something is waiting for you in ${(PLACES.find(p => p.id === w[0].pl) || { name: 'your home' }).name}`);
+  if (o && !mine) msg.push(`💭 ${whoName(o)} answered today's question · 💞 Us`); else if (o && mine && !first) msg.push(`💭 ${whoName(o)} answered too · 💞 Us`); else if (first && !mine) msg.push('💭 New question of the day in 💞 Us');
+  msg.forEach((m, i) => setTimeout(() => toast(m), i * 2700 + (first ? 3500 : 0)));
+}
+
+// ---------- New Year's Eve: from 6pm on Dec 31, on your own clocks ----------
+const nyeTest = +params.get('nye') || 0, nyeT = nyeTest ? Date.now() + nyeTest * 1000 : +new Date(new Date().getFullYear() + 1, 0, 1), nyeYear = nyeTest ? new Date().getFullYear() + 1 : new Date(nyeT).getFullYear();
+let nyeTex = null, nyeLast = null, nyeUp = false, nyeN = -1, nyeFx = null, nyeShotAt = 0;
+function nyeScreen(txt, sub) {
+  nyeTex ||= canvasTex(1024, 576, () => {}); const c = nyeTex.image, x = c.getContext('2d'), g = x.createRadialGradient(512, 300, 40, 512, 300, 640);
+  g.addColorStop(0, '#4a1f3a'); g.addColorStop(1, '#0a0510'); x.fillStyle = g; x.fillRect(0, 0, 1024, 576);
+  for (let i = 0; i < 70; i++) { x.fillStyle = ['#ffcf6b', '#ff9ab8', '#cdb8ff'][i % 3]; x.globalAlpha = .25 + .6 * Math.random(); x.beginPath(); x.arc((i * 397) % 1024, (i * 211) % 576, 1 + (i % 3), 0, 7); x.fill(); } x.globalAlpha = 1;
+  x.textAlign = 'center'; x.fillStyle = '#ffcf6b'; x.font = 'italic 700 58px "Bradley Hand", "Segoe Print", cursive'; x.fillText(sub, 512, 150); x.font = '800 190px ui-rounded, system-ui'; x.fillText(txt, 512, 380, 960); nyeTex.needsUpdate = true;
+  if (!screenLive && !doodling) { if (tapeOn) tapeOff(); tapeQuiet = tapeNow(); if (screenMat.map !== nyeTex) { screenMat.map = nyeTex; screenMat.needsUpdate = true; } }
+}
+function nyeSky(sec) { // fireworks and confetti over everything, so it works indoors and in theater mode too
+  if (nyeFx) return; const c = document.createElement('canvas'), x = c.getContext('2d'); c.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:8;pointer-events:none'; c.width = innerWidth; c.height = innerHeight; document.body.appendChild(c); nyeFx = c;
+  const P = [], t0 = performance.now(), cols = ['#ffcf6b', '#ff7a9a', '#a77bff', '#b6ff3b', '#ff8a3d', '#7ad8ff']; let last = t0, next = 0;
+  const f = now => {
+    const dt = Math.min(.05, (now - last) / 1000), el = (now - t0) / 1000; last = now; x.clearRect(0, 0, c.width, c.height); x.globalCompositeOperation = 'lighter';
+    if (el < sec && el > next) { next = el + .35 + Math.random() * .5; const bx = c.width * (.1 + Math.random() * .8), by = c.height * (.08 + Math.random() * .4), col = cols[Math.random() * 6 | 0], n = 46; for (let i = 0; i < n; i++) { const a = i / n * PI * 2, v = 90 + Math.random() * 150; P.push({ x: bx, y: by, vx: Math.cos(a) * v, vy: Math.sin(a) * v, l: 1.5, c: col }); } if (!place.outdoor) boom(.14); }
+    for (let i = P.length - 1; i >= 0; i--) { const p = P[i]; p.l -= dt; if (p.l <= 0) { P.splice(i, 1); continue; } p.vx *= 1 - dt; p.vy = p.vy * (1 - dt) + 70 * dt; p.x += p.vx * dt; p.y += p.vy * dt; x.globalAlpha = Math.min(1, p.l); x.fillStyle = p.c; x.beginPath(); x.arc(p.x, p.y, 2.4, 0, 7); x.fill(); }
+    if (el < sec + 2) requestAnimationFrame(f); else { c.remove(); nyeFx = null; }
+  }; requestAnimationFrame(f);
+}
+function nyeMidnight() {
+  const el = $('nyeBig'); el.innerHTML = `Happy New Year<br><span style="font-size:1.5em">${nyeYear}</span>`; el.style.display = 'block'; setTimeout(() => el.style.display = 'none', 6500);
+  nyeScreen(String(nyeYear), 'Happy New Year ♥'); sfx('win'); burst(); nyeSky(24); for (let i = 0; i < 14; i++) setTimeout(() => place.outdoor && launchFireworks(nyeYear * 100 + i), i * 4600);
+  if (them) { homeAsk('🎆 It\'s midnight…', '💋 Kiss them', async () => doEmote('smooch')); setTimeout(() => { if ($('homeAsk').textContent.includes('midnight')) $('homeAsk').style.display = 'none'; }, 15000); achieve('nye'); }
+  if (isHost || !them) logMem(`Happy New Year ${nyeYear}`);
+  setTimeout(() => { if (!strip && !game) { nyeShotAt = isHost || !them ? Date.now() : 0; takePhoto(); } }, 9000);
+}
+function nyePin() { // the midnight photo goes up at home by itself
+  nyeShotAt = 0; const id = 'nye' + nyeYear, L = picsState.places.apartment ||= []; if (nyeTest && !params.has('homeapi') || !lastSnap || L.some(q => q.id === id) || picsState.gone.includes(id)) return;
+  const pl = getPlace('apartment'); pl.g.updateMatrixWorld(true); const R = new THREE.Raycaster(); let best = null;
+  for (const s of [1, -1]) for (const y of [1.9, 1.6, 2.3]) for (let z = 0; z <= 5 && !best; z += .5) { // a free bit of side wall: nothing in front, no photo there yet
+    let ok = true, x = 0; for (const [dz, dy] of [[0, 0], [.33, .3], [-.33, .3], [.33, -.3], [-.33, -.3]]) { R.set(pl.g.localToWorld(new THREE.Vector3(s * 5, y + dy, z + dz)), new THREE.Vector3(s, 0, 0)); const h = R.intersectObject(pl.g, true)[0]; const hx = h ? pl.g.worldToLocal(h.point.clone()).x : 0; if (Math.abs(Math.abs(hx) - 6.9) > .04) { ok = false; break; } x = hx; }
+    if (ok && !best && !L.some(q => Math.abs(q.x - x) < .5 && Math.hypot(q.z - z, q.y - y) < .75)) best = { x: x - s * .012, y, z, s };
+  }
+  if (!best) return; const q = { id, x: +best.x.toFixed(3), y: best.y, z: best.z, nx: -best.s, ny: 0, nz: 0, roll: .03, img: lastSnap, at: Date.now() };
+  L.push(q); picsChanged('apartment'); send({ t: 'pic', id: 'apartment', q }); toast('📌 Midnight photo is up on the wall at Home');
+}
+function nyeTick() {
+  if (!started || !place) return; const s = Math.ceil((nyeT - Date.now()) / 1000), was = nyeLast; nyeLast = s; if (nyeShotAt && Date.now() - nyeShotAt > 1200) nyePin(); if (s === was) return;
+  const chip = $('nye'); if (s > 6 * 3600 || s < -70) { if (nyeUp) { nyeUp = false; chip.style.display = 'none'; if (screenMat.map === nyeTex) { screenMat.map = screenLive ? videoTex : placeholderTex; screenMat.needsUpdate = true; } } return; }
+  nyeUp = true; if (s > 0) {
+    const h = s / 3600 | 0, t = `${h ? h + ':' : ''}${String((s % 3600) / 60 | 0).padStart(h ? 2 : 1, '0')}:${String(s % 60).padStart(2, '0')}`;
+    chip.textContent = `🎆 ${nyeYear} in ${t}`; chip.style.display = s > 10 ? 'block' : 'none'; if (s <= 3600) nyeScreen(s <= 10 ? String(s) : t, `${nyeYear} is almost here`);
+    if (s === 60 && them) toast('🎆 One minute! Get close… Rooftop has the best view'); if (s <= 10) { const el = $('nyeBig'); el.textContent = s; el.style.display = 'block'; sfx('click'); }
+  } else { chip.style.display = 'none'; if (was > 0 && was < 30) nyeMidnight(); else if (s > -70 && nyeUp && nyeTex) nyeScreen(String(nyeYear), 'Happy New Year ♥'); }
+}
+setInterval(nyeTick, 200);
 
 // ---------- start ----------
 if (INVITED) { $('sub').textContent = 'You were invited ♥ pick your little you.'; $('go').textContent = 'Join'; }
@@ -5412,6 +5551,6 @@ $('go').onclick = () => {
   }, 980);
 };
 $('name').addEventListener('keydown', e => { if (e.key === 'Enter') $('go').click(); });
-window.dbg = { get home() { return { home, v: homeV, doc: homeDoc, tag: homeTag, theirTag, err: homeErr, at: homeAt, visit: homeVisit() } }, homeSync, homeCreate, homeGive, decoChanged, applyDecoOp, get deco() { return decoState }, get pics() { return picsState }, get lastSnap() { return lastSnap }, get conn() { return conn }, preferH264, stunt: stuntStart, stuntAnswer, get stuntState() { return { stunt, pig } }, get weather() { return weather }, wxStart: wxBegin, wxStop: wxEnd, get wxW() { return wxW }, get wxAfter() { return wxAfter }, get wxMerged() { return wxMerged }, get wxRain() { return wxRain }, get wxGlass() { return rainGlassMat }, get wxFlashK() { return wxFlashK }, hemi, tape: { get on() { return tapeOn }, start: tapePlay, stop: tapeHalt, get i() { return tapeI }, get seed() { return tapeSeed }, get draws() { return tapeDraws }, get deck() { return tapeDeck.map(c => c.k === 'pic' ? { k: c.k, picId: c.picId } : { k: c.k, text: c.text }) } }, logMem, get mem() { return mem }, dayKey, lan: { get pending() { return lanPending }, get all() { return lanterns }, place: lanPlace, hold(on) { lanForce = on ? true : null; }, go: lanRelease }, get lanSky() { return (place && place.lanSky) || null }, openScope, closeScope, nearTel, startStrip, shootFrame, get stripRun() { return strip && { seed: strip.seed, i: strip.i, prompts: strip.prompts } }, get lastStrip() { return lastStrip }, get rally() { return game && game.mode === 'rally' ? game : null }, rallyHit, rallyDrop, GATES, carE, exitCar, driveStep, get karts() { return place.karts }, newGame, kartBlocked, eatSnack, setLights, lightV, startCuddle, seatPair, iceServers, get peer() { return peer }, setGfx, get qMode() { return qMode }, get love() { return love }, loveAdd, achieve, radioOn, radioOff, shootStar, roastE, nearFire, sfx, showStream, goPlace, setWatch, startCG, beginCG, get cg() { return cg }, onFun10, showLetter, key, renderer, composer, petMesh, scene, tossBall, get petObj() { return me.petObj }, layDown, hangClick, get picsState() { return picsState }, setHanging: (v, ar) => (hangAr = ar, hanging = v), doEmote, drinkTea, bongHit, weedLvl, tripLvl, get qLevel() { return qLevel }, pvSet, pv, say, get themMesh() { return themMesh }, solidTop, leaveSeat, attack, knocked, startSlide, camera, get meMesh() { return meMesh }, blockAction, undoBlock, toggleBuild, get bKind() { return bKind }, set bKind(v) { bKind = v }, groundAt, faceFor, get lava() { return lava }, say, toggleHands, launchFireworks, startQuiz, answerQuiz, get quiz() { return quiz }, get hand() { return hand }, toggleDoodle, inkLine, doEmote, takePhoto, get found() { return found }, openHats, newGame, throwPop, toggleDecorate, pickCatalog, get decoState() { return decoState }, get game() { return game }, me, get them() { return them }, setPlace, togglePov, turn, jump, keys, get pov() { return pov }, share, cam, get place() { return place } };
+window.dbg = { get net() { return { isHost, door, roomId, myRoom, status: $('status').textContent } }, get qod() { return qod }, get gifts() { return gifts }, giftOpen, openGift, nyePin, getPlace, me, get home() { return { home, v: homeV, doc: homeDoc, tag: homeTag, theirTag, err: homeErr, at: homeAt, visit: homeVisit() } }, homeSync, homeCreate, homeGive, decoChanged, applyDecoOp, get deco() { return decoState }, get pics() { return picsState }, get lastSnap() { return lastSnap }, get conn() { return conn }, preferH264, stunt: stuntStart, stuntAnswer, get stuntState() { return { stunt, pig } }, get weather() { return weather }, wxStart: wxBegin, wxStop: wxEnd, get wxW() { return wxW }, get wxAfter() { return wxAfter }, get wxMerged() { return wxMerged }, get wxRain() { return wxRain }, get wxGlass() { return rainGlassMat }, get wxFlashK() { return wxFlashK }, hemi, tape: { get on() { return tapeOn }, start: tapePlay, stop: tapeHalt, get i() { return tapeI }, get seed() { return tapeSeed }, get draws() { return tapeDraws }, get deck() { return tapeDeck.map(c => c.k === 'pic' ? { k: c.k, picId: c.picId } : { k: c.k, text: c.text }) } }, logMem, get mem() { return mem }, dayKey, lan: { get pending() { return lanPending }, get all() { return lanterns }, place: lanPlace, hold(on) { lanForce = on ? true : null; }, go: lanRelease }, get lanSky() { return (place && place.lanSky) || null }, openScope, closeScope, nearTel, startStrip, shootFrame, get stripRun() { return strip && { seed: strip.seed, i: strip.i, prompts: strip.prompts } }, get lastStrip() { return lastStrip }, get rally() { return game && game.mode === 'rally' ? game : null }, rallyHit, rallyDrop, GATES, carE, exitCar, driveStep, get karts() { return place.karts }, newGame, kartBlocked, eatSnack, setLights, lightV, startCuddle, seatPair, iceServers, get peer() { return peer }, setGfx, get qMode() { return qMode }, get love() { return love }, loveAdd, achieve, radioOn, radioOff, shootStar, roastE, nearFire, sfx, showStream, goPlace, setWatch, startCG, beginCG, get cg() { return cg }, onFun10, showLetter, key, renderer, composer, petMesh, scene, tossBall, get petObj() { return me.petObj }, layDown, hangClick, get picsState() { return picsState }, setHanging: (v, ar) => (hangAr = ar, hanging = v), doEmote, drinkTea, bongHit, weedLvl, tripLvl, get qLevel() { return qLevel }, pvSet, pv, say, get themMesh() { return themMesh }, solidTop, leaveSeat, attack, knocked, startSlide, camera, get meMesh() { return meMesh }, blockAction, undoBlock, toggleBuild, get bKind() { return bKind }, set bKind(v) { bKind = v }, groundAt, faceFor, get lava() { return lava }, say, toggleHands, launchFireworks, startQuiz, answerQuiz, get quiz() { return quiz }, get hand() { return hand }, toggleDoodle, inkLine, doEmote, takePhoto, get found() { return found }, openHats, newGame, throwPop, toggleDecorate, pickCatalog, get decoState() { return decoState }, get game() { return game }, me, get them() { return them }, setPlace, togglePov, turn, jump, keys, get pov() { return pov }, share, cam, get place() { return place } };
 </script>
 </body></html>
